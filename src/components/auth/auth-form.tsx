@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { TextField } from "@/components/ui/text-field";
@@ -84,6 +85,11 @@ export function AuthForm({ mode }: AuthFormProps) {
         required
         type="password"
       />
+      {!isSignUp ? (
+        <Link className="auth-form__forgot" href="/auth/forgot-password" prefetch={false}>
+          Forgot password?
+        </Link>
+      ) : null}
       <Button className="auth-submit" disabled={isSubmitting} size="lg" type="submit">
         {isSubmitting ? "Please wait…" : isSignUp ? "Create your account" : "Log in"}
         <ArrowRight size={17} aria-hidden="true" />

@@ -16,10 +16,11 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { AppShell } from "@/components/app/app-shell";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
+import { isSupabaseConfigured, supabase } from "@/lib/supabase/client";
 
 type FeedComment = {
   author: string;
@@ -42,7 +43,7 @@ type FeedPost = {
   title: string;
 };
 
-const categories = ["All progress", "UI/UX", "Coding", "Fitness", "Learning"];
+const categories = ["All progress", "Technology", "Programming", "Science", "Mathematics", "Education", "Business", "Personal Development", "Study Tips"];
 
 const initialPosts: FeedPost[] = [
   {
@@ -148,11 +149,31 @@ export function HomeFeed() {
   const [activeCategory, setActiveCategory] = useState("All progress");
   const [search, setSearch] = useState("");
   const [composerText, setComposerText] = useState("");
-  const [composerCategory, setComposerCategory] = useState("Learning");
+  const [composerCategory, setComposerCategory] = useState("Education");
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [openComments, setOpenComments] = useState<string[]>([]);
   const [followedPeople, setFollowedPeople] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+    let mounted = true;
+    void (async () => {
+      const { data: postData, error } = await supabase.from("posts").select("id, author_id, title, body, category, created_at").eq("status", "approved").order("created_at", { ascending: false });
+      if (!mounted || error || !postData) return;
+      const authorIds = [...new Set(postData.map((post) => post.author_id))];
+      const { data: profiles } = await supabase.from("profiles").select("id, display_name, username").in("id", authorIds);
+      const profileMap = new Map((profiles ?? []).map((profile) => [profile.id, profile]));
+      const { data: likes } = await supabase.from("post_likes").select("post_id, member_id");
+      const { data: comments } = await supabase.from("post_comments").select("id, post_id, body, author_id").in("post_id", postData.map((post) => post.id));
+      if (!mounted) return;
+      setPosts(postData.map((post) => {
+        const author = profileMap.get(post.author_id);
+        const postComments = (comments ?? []).filter((comment) => comment.post_id === post.id);
+        return { id: post.id, author: author?.display_name || "Member", handle: `@${author?.username || "member"}`, createdAt: new Date(post.created_at).toLocaleDateString(), category: post.category, title: post.title, text: post.body, likes: (likes ?? []).filter((like) => like.post_id === post.id).length, liked: false, comments: postComments.map((comment) => ({ id: comment.id, author: "Member", text: comment.body })), media: null, reviewState: "pending" };
+      }));
+    })();
+    return () => { mounted = false; };
+  }, []);
   const filteredPosts = useMemo(() => {
     const query = search.trim().toLowerCase();
     return posts.filter((post) => {
@@ -167,7 +188,15 @@ export function HomeFeed() {
     });
   }, [activeCategory, posts, search]);
 
-  function toggleLike(postId: string) {
+  async function toggleLike(postId: string) {
+    if (isSupabaseConfigured && supabase) {
+      const { data: userData } = await supabase.auth.getUser();
+      if (userData.user) {
+        const current = posts.find((post) => post.id === postId);
+        if (current?.liked) await supabase.from("post_likes").delete().eq("post_id", postId).eq("member_id", userData.user.id);
+        else await supabase.from("post_likes").insert({ post_id: postId, member_id: userData.user.id });
+      }
+    }
     setPosts((current) =>
       current.map((post) =>
         post.id === postId
@@ -189,10 +218,18 @@ export function HomeFeed() {
     );
   }
 
-  function addComment(event: FormEvent<HTMLFormElement>, postId: string) {
+  async function addComment(event: FormEvent<HTMLFormElement>, postId: string) {
     event.preventDefault();
     const text = (commentDrafts[postId] ?? "").trim();
     if (!text) return;
+
+    if (isSupabaseConfigured && supabase) {
+      const { data: userData } = await supabase.auth.getUser();
+      if (userData.user) {
+        const { error } = await supabase.from("post_comments").insert({ post_id: postId, author_id: userData.user.id, body: text });
+        if (error) { setNotice(error.message); return; }
+      }
+    }
 
     setPosts((current) =>
       current.map((post) =>
@@ -210,10 +247,21 @@ export function HomeFeed() {
     setCommentDrafts((current) => ({ ...current, [postId]: "" }));
   }
 
-  function createPost(event: FormEvent<HTMLFormElement>) {
+  async function createPost(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = composerText.trim();
     if (!text) return;
+
+    if (isSupabaseConfigured && supabase) {
+      const { data: userData } = await supabase.auth.getUser();
+      if (userData.user) {
+        const { error } = await supabase.from("posts").insert({ author_id: userData.user.id, title: `${composerCategory} progress`, body: text, category: composerCategory, status: "pending" });
+        if (error) { setNotice(error.message); return; }
+        setComposerText("");
+        setNotice("Post submitted for review. It will appear after approval.");
+        return;
+      }
+    }
 
     const post: FeedPost = {
       id: `local-${Date.now()}`,
@@ -234,9 +282,7 @@ export function HomeFeed() {
     setComposerText("");
     setActiveCategory("All progress");
     setSearch("");
-    setNotice(
-      "Added to this demo feed. It is pending review; no verification or reward has been issued.",
-    );
+    setNotice("Added to this demo feed. It is pending review.");
   }
 
   async function sharePost(postId: string) {
@@ -324,7 +370,7 @@ export function HomeFeed() {
                   <button
                     className="composer-media"
                     disabled
-                    title="Photo and video uploads are not connected yet."
+                    title="Media upload is the next step in the post editor."
                     type="button"
                   >
                     <ImagePlus size={20} aria-hidden="true" />
@@ -342,7 +388,7 @@ export function HomeFeed() {
               </div>
             </form>
             <p className="composer__note">
-              New posts stay pending in this demo. Media uploads and verification are not connected.
+              New posts are submitted as pending and become visible after moderator approval.
             </p>
           </section>
 

@@ -8,12 +8,13 @@ import {
   MapPin,
   Sparkles,
 } from "lucide-react";
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { AppShell } from "@/components/app/app-shell";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ProgressBar } from "@/components/ui/progress-bar";
+import { isSupabaseConfigured, supabase } from "@/lib/supabase/client";
 
 type ProfileTab = "Posts" | "Milestones" | "About";
 
@@ -73,14 +74,41 @@ export function ProfilePage() {
   const [draftName, setDraftName] = useState(profile.name);
   const [draftBio, setDraftBio] = useState(profile.bio);
   const [notice, setNotice] = useState("");
+  const [posts, setPosts] = useState(profilePosts);
+  const [username, setUsername] = useState("alex.rivera");
+  const [createdAt, setCreatedAt] = useState("");
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+    const client = supabase;
+    let mounted = true;
+    void supabase.auth.getUser().then(async ({ data: authData }) => {
+      const user = authData.user;
+      if (!user) return;
+      const [{ data: profileData }, { data: postData }] = await Promise.all([
+        client.from("profiles").select("display_name, username, bio, created_at").eq("id", user.id).maybeSingle(),
+        client.from("posts").select("id, title, body, category, created_at").eq("author_id", user.id).order("created_at", { ascending: false }),
+      ]);
+      if (!mounted) return;
+      if (profileData) {
+        setProfile((current) => ({ ...current, name: profileData.display_name || current.name, bio: profileData.bio || current.bio }));
+        setUsername(profileData.username || user.email?.split("@")[0] || "member");
+        setCreatedAt(profileData.created_at ? new Date(profileData.created_at).toLocaleDateString() : "");
+      }
+      if (postData) {
+        setPosts(postData.map((post) => ({ id: post.id, category: post.category, date: new Date(post.created_at).toLocaleDateString(), title: post.title, body: post.body })));
+      }
+    });
+    return () => { mounted = false; };
+  }, []);
 
   const filteredPosts = useMemo(() => {
     const search = query.trim().toLowerCase();
-    return profilePosts.filter((post) =>
+    return posts.filter((post) =>
       !search ||
       `${post.title} ${post.body} ${post.category}`.toLowerCase().includes(search),
     );
-  }, [query]);
+  }, [posts, query]);
 
   function openEditor() {
     setDraftName(profile.name);
@@ -89,7 +117,7 @@ export function ProfilePage() {
     setIsEditing(true);
   }
 
-  function saveProfile(event: FormEvent<HTMLFormElement>) {
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const name = draftName.trim();
     const bio = draftBio.trim();
@@ -97,9 +125,16 @@ export function ProfilePage() {
       setNotice("Add a name and a short bio before saving.");
       return;
     }
+    if (isSupabaseConfigured && supabase) {
+      const { data: userData } = await supabase.auth.getUser();
+      if (userData.user) {
+        const { error } = await supabase.from("profiles").update({ display_name: name, bio }).eq("id", userData.user.id);
+        if (error) { setNotice(error.message); return; }
+      }
+    }
     setProfile((current) => ({ ...current, name, bio }));
     setIsEditing(false);
-    setNotice("Profile updated in this demo. Changes reset when you refresh.");
+    setNotice("Profile updated successfully.");
   }
 
   const initials = profile.name
@@ -143,9 +178,9 @@ export function ProfilePage() {
               <div className="profile-hero__title">
                 <div>
                   <h1>{profile.name}</h1>
-                  <span>@alex.rivera</span>
+                  <span>@{username}</span>
                 </div>
-                <Badge variant="info">Demo profile</Badge>
+                <Badge variant="info">{isSupabaseConfigured ? "Member" : "Demo profile"}</Badge>
               </div>
               <p>{profile.bio}</p>
               <span className="profile-location"><MapPin size={14} />{profile.location}</span>
@@ -161,10 +196,10 @@ export function ProfilePage() {
             </div>
           </div>
           <div className="profile-stats">
-            <div><strong>24</strong><span>sample posts</span></div>
+            <div><strong>{posts.length}</strong><span>posts</span></div>
             <div><strong>32</strong><span>following</span></div>
             <div><strong>6 days</strong><span>current streak</span></div>
-            <span className="profile-stats__demo">Illustrative profile data</span>
+            <span className="profile-stats__demo">{createdAt ? `Joined ${createdAt}` : "Profile overview"}</span>
           </div>
         </section>
 
@@ -173,7 +208,7 @@ export function ProfilePage() {
             <div className="app-section-heading">
               <div>
                 <h2>Edit profile</h2>
-                <p>These changes are local to this demo session.</p>
+                <p>Keep your public learning profile up to date.</p>
               </div>
             </div>
             <label>

@@ -7121,3 +7121,32 @@ html[data-theme="dark"] .brand-lockup {
   .feed-mobile-nav__item { min-width: 42px; font-size: 9px; }
   .feed-mobile-nav__create { width: 42px; height: 42px; }
 }
+.auth-loading {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  color: var(--text-muted, #64748b);
+  font-size: 0.95rem;
+}
+
+.auth-form__forgot {
+  align-self: flex-end;
+  margin-top: -0.35rem;
+  color: var(--brand-blue, #2563eb);
+  font-size: 0.8rem;
+  text-decoration: none;
+}
+
+.feed-signout {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted, #64748b);
+  cursor: pointer;
+  font: inherit;
+  padding: 0.55rem 0.75rem;
+}
+
+.feed-signout:hover { color: var(--brand-blue, #2563eb); }

@@ -36,6 +36,7 @@ import { BrandWordmark } from "@/components/brand-wordmark";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { AdminGate } from "@/components/admin/admin-gate";
 
 type ReviewStatus = "pending" | "approved" | "changes";
 type ReviewFilter = "All sample posts" | "Needs review" | "Reviewed";
@@ -271,6 +272,7 @@ export function AdminPage({ section = "overview" }: { section?: AdminSection }) 
   }
 
   return (
+    <AdminGate>
     <div className="admin-console">
       <header className="admin-topbar">
         <div className="admin-topbar__inner">
@@ -712,5 +714,6 @@ export function AdminPage({ section = "overview" }: { section?: AdminSection }) 
         </aside>
       </div>
     </div>
+    </AdminGate>
   );
 }

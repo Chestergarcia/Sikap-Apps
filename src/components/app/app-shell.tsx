@@ -9,6 +9,7 @@ import {
   ClipboardList,
   Compass,
   Home,
+  LogOut,
   Plus,
   Search,
   Settings,
@@ -18,6 +19,7 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Route } from "next";
 import { BrandWordmark } from "@/components/brand-wordmark";
+import { AuthGate } from "@/components/auth/auth-gate";
 import { Avatar } from "@/components/ui/avatar";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase/client";
@@ -147,6 +149,10 @@ export function AppShell({
     };
   }, []);
 
+  async function handleSignOut() {
+    if (supabase) await supabase.auth.signOut();
+  }
+
   useEffect(() => {
     function focusSearch(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -160,7 +166,8 @@ export function AppShell({
   }, []);
 
   return (
-    <div className="feed-app">
+    <AuthGate>
+      <div className="feed-app">
       <header className="feed-topbar">
         <div className="feed-topbar__inner">
           <Link className="feed-brand" href="/" aria-label="Sikap home" prefetch={false}>
@@ -255,6 +262,12 @@ export function AppShell({
           <p className="feed-sidebar__footnote">
             Demo workspace · data resets when you refresh.
           </p>
+          {isSupabaseConfigured ? (
+            <button className="feed-signout" onClick={handleSignOut} type="button">
+              <LogOut size={16} aria-hidden="true" />
+              Sign out
+            </button>
+          ) : null}
         </aside>
 
         <main className="feed-main">{children}</main>
@@ -299,6 +312,7 @@ export function AppShell({
       >
         <Plus size={23} aria-hidden="true" />
       </Link>
-    </div>
+      </div>
+    </AuthGate>
   );
 }
