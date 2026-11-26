@@ -37,6 +37,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { AdminGate } from "@/components/admin/admin-gate";
+import { isSupabaseConfigured, supabase } from "@/lib/supabase/client";
 
 type ReviewStatus = "pending" | "approved" | "changes";
 type ReviewFilter = "All sample posts" | "Needs review" | "Reviewed";
@@ -189,6 +190,18 @@ export function AdminPage({ section = "overview" }: { section?: AdminSection }) 
   const [settingsSaved, setSettingsSaved] = useState(false);
 
   useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+    const client = supabase;
+    void (async () => {
+      const { data: posts } = await client.from("posts").select("id, author_id, title, category, created_at, attachment_type").eq("status", "pending").order("created_at", { ascending: false });
+      if (!posts?.length) return;
+      const { data: profiles } = await client.from("profiles").select("id, display_name").in("id", posts.map((post) => post.author_id));
+      const names = new Map((profiles ?? []).map((profile) => [profile.id, profile.display_name]));
+      setQueue(posts.map((post) => ({ id: post.id, author: names.get(post.author_id) || "Member", category: post.category, title: post.title, type: post.attachment_type === "video" ? "Video" : post.attachment_type === "image" ? "Photo" : "Text", submitted: new Date(post.created_at).toLocaleString(), status: "pending" })));
+    })();
+  }, []);
+
+  useEffect(() => {
     if (!sidebarOpen) return;
     const previousOverflow = document.body.style.overflow;
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -245,9 +258,13 @@ export function AdminPage({ section = "overview" }: { section?: AdminSection }) 
   });
   const unreadNotifications = notifications.filter((item) => item.unread).length;
 
-  function updateReview(id: string, status: Exclude<ReviewStatus, "pending">) {
+  async function updateReview(id: string, status: Exclude<ReviewStatus, "pending">) {
     const review = queue.find((item) => item.id === id);
     if (!review) return;
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase.from("posts").update({ status: status === "approved" ? "approved" : "rejected" }).eq("id", id);
+      if (error) { setNotice(error.message); return; }
+    }
     setQueue((current) =>
       current.map((item) => (item.id === id ? { ...item, status } : item)),
     );
@@ -256,7 +273,7 @@ export function AdminPage({ section = "overview" }: { section?: AdminSection }) 
       ...current,
     ]);
     setNotice(
-      `${review.author}'s post marked ${status === "approved" ? "approved" : "needs changes"} in this demo only. No reward was issued.`,
+      `${review.author}'s post marked ${status === "approved" ? "approved" : "needs changes"}. No reward was issued automatically.`,
     );
   }
 

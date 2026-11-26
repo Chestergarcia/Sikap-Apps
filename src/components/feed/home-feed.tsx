@@ -16,7 +16,7 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AppShell } from "@/components/app/app-shell";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -38,6 +38,8 @@ type FeedPost = {
   liked: boolean;
   likes: number;
   media: "design" | "video" | null;
+  mediaUrl?: string | null;
+  mediaType?: "image" | "video" | null;
   reviewState: "pending" | "verified-sample";
   text: string;
   title: string;
@@ -154,22 +156,30 @@ export function HomeFeed() {
   const [openComments, setOpenComments] = useState<string[]>([]);
   const [followedPeople, setFollowedPeople] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
+  const [composerFile, setComposerFile] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
+    const client = supabase;
     let mounted = true;
     void (async () => {
-      const { data: postData, error } = await supabase.from("posts").select("id, author_id, title, body, category, created_at").eq("status", "approved").order("created_at", { ascending: false });
+      const { data: postData, error } = await client.from("posts").select("id, author_id, title, body, category, created_at, attachment_url, attachment_type").eq("status", "approved").order("created_at", { ascending: false });
       if (!mounted || error || !postData) return;
       const authorIds = [...new Set(postData.map((post) => post.author_id))];
-      const { data: profiles } = await supabase.from("profiles").select("id, display_name, username").in("id", authorIds);
+      const { data: profiles } = await client.from("profiles").select("id, display_name, username").in("id", authorIds);
       const profileMap = new Map((profiles ?? []).map((profile) => [profile.id, profile]));
-      const { data: likes } = await supabase.from("post_likes").select("post_id, member_id");
-      const { data: comments } = await supabase.from("post_comments").select("id, post_id, body, author_id").in("post_id", postData.map((post) => post.id));
+      const { data: likes } = await client.from("post_likes").select("post_id, member_id");
+      const { data: comments } = await client.from("post_comments").select("id, post_id, body, author_id").in("post_id", postData.map((post) => post.id));
       if (!mounted) return;
+      const signedMedia = new Map<string, string>();
+      await Promise.all(postData.filter((post) => post.attachment_url).map(async (post) => {
+        const { data } = await client.storage.from("post-media").createSignedUrl(post.attachment_url!, 3600);
+        if (data?.signedUrl) signedMedia.set(post.id, data.signedUrl);
+      }));
       setPosts(postData.map((post) => {
         const author = profileMap.get(post.author_id);
         const postComments = (comments ?? []).filter((comment) => comment.post_id === post.id);
-        return { id: post.id, author: author?.display_name || "Member", handle: `@${author?.username || "member"}`, createdAt: new Date(post.created_at).toLocaleDateString(), category: post.category, title: post.title, text: post.body, likes: (likes ?? []).filter((like) => like.post_id === post.id).length, liked: false, comments: postComments.map((comment) => ({ id: comment.id, author: "Member", text: comment.body })), media: null, reviewState: "pending" };
+        return { id: post.id, author: author?.display_name || "Member", handle: `@${author?.username || "member"}`, createdAt: new Date(post.created_at).toLocaleDateString(), category: post.category, title: post.title, text: post.body, likes: (likes ?? []).filter((like) => like.post_id === post.id).length, liked: false, comments: postComments.map((comment) => ({ id: comment.id, author: "Member", text: comment.body })), media: null, mediaUrl: signedMedia.get(post.id), mediaType: post.attachment_type, reviewState: "pending" };
       }));
     })();
     return () => { mounted = false; };
@@ -255,9 +265,20 @@ export function HomeFeed() {
     if (isSupabaseConfigured && supabase) {
       const { data: userData } = await supabase.auth.getUser();
       if (userData.user) {
-        const { error } = await supabase.from("posts").insert({ author_id: userData.user.id, title: `${composerCategory} progress`, body: text, category: composerCategory, status: "pending" });
+        let attachmentUrl: string | null = null;
+        let attachmentType: "image" | "video" | null = null;
+        if (composerFile) {
+          const extension = composerFile.name.split(".").pop()?.toLowerCase() || "file";
+          const path = `${userData.user.id}/${crypto.randomUUID()}.${extension}`;
+          const upload = await supabase.storage.from("post-media").upload(path, composerFile, { contentType: composerFile.type, upsert: false });
+          if (upload.error) { setNotice(upload.error.message); return; }
+          attachmentUrl = path;
+          attachmentType = composerFile.type.startsWith("video/") ? "video" : "image";
+        }
+        const { error } = await supabase.from("posts").insert({ author_id: userData.user.id, title: `${composerCategory} progress`, body: text, category: composerCategory, status: "pending", attachment_url: attachmentUrl, attachment_type: attachmentType });
         if (error) { setNotice(error.message); return; }
         setComposerText("");
+        setComposerFile(null);
         setNotice("Post submitted for review. It will appear after approval.");
         return;
       }
@@ -280,6 +301,7 @@ export function HomeFeed() {
 
     setPosts((current) => [post, ...current]);
     setComposerText("");
+    setComposerFile(null);
     setActiveCategory("All progress");
     setSearch("");
     setNotice("Added to this demo feed. It is pending review.");
@@ -367,14 +389,28 @@ export function HomeFeed() {
                     </select>
                     <ChevronDown size={14} aria-hidden="true" />
                   </label>
+                  <input
+                    accept="image/*,video/*"
+                    className="sr-only"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0] ?? null;
+                      if (!file) return;
+                      if (!file.type.startsWith("image/") && !file.type.startsWith("video/")) { setNotice("Choose an image or video file."); return; }
+                      if (file.size > 50 * 1024 * 1024) { setNotice("Media must be 50 MB or smaller."); return; }
+                      setComposerFile(file);
+                      setNotice("");
+                    }}
+                    ref={fileInputRef}
+                    type="file"
+                  />
                   <button
                     className="composer-media"
-                    disabled
-                    title="Media upload is the next step in the post editor."
+                    onClick={() => fileInputRef.current?.click()}
+                    title="Attach an image or video"
                     type="button"
                   >
                     <ImagePlus size={20} aria-hidden="true" />
-                    <span>Photo/video later</span>
+                    <span>{composerFile ? composerFile.name : "Photo/video"}</span>
                   </button>
                 </div>
                 <button
@@ -388,7 +424,7 @@ export function HomeFeed() {
               </div>
             </form>
             <p className="composer__note">
-              New posts are submitted as pending and become visible after moderator approval.
+              New posts are submitted as pending and become visible after moderator approval. Media limit: 50 MB.
             </p>
           </section>
 
@@ -456,6 +492,8 @@ export function HomeFeed() {
                       <span className="video-caption">Example video preview · no video is playing</span>
                     </div>
                   ) : null}
+                  {post.mediaUrl && post.mediaType === "image" ? <img className="post-media__uploaded" src={post.mediaUrl} alt="Attached educational media" /> : null}
+                  {post.mediaUrl && post.mediaType === "video" ? <video className="post-media__uploaded" controls src={post.mediaUrl} /> : null}
 
                   <div className="feed-post__review">
                     {post.reviewState === "verified-sample" ? (
