@@ -129,19 +129,21 @@ export function AppShell({
     void supabase.auth.getUser().then(({ data }) => {
       const user = data.user;
       if (!isMounted || !user) return;
+      void supabase.from("profiles").select("display_name, username").eq("id", user.id).maybeSingle().then(({ data: profile }) => {
+        if (!isMounted) return;
+        const name = profile?.display_name?.trim() || String(user.user_metadata?.display_name ?? "").trim() ||
+          user.email?.split("@")[0] ||
+          "Member";
+        const initials = name
+          .split(/\s+/)
+          .filter(Boolean)
+          .slice(0, 2)
+          .map((part) => part[0]?.toUpperCase() ?? "")
+          .join("") || "ME";
+        const handle = profile?.username ? `@${profile.username}` : `@${name.toLowerCase().replace(/[^a-z0-9]+/g, ".").replace(/^\.|\.$/g, "")}`;
 
-      const name = String(user.user_metadata?.display_name ?? "").trim() ||
-        user.email?.split("@")[0] ||
-        "Member";
-      const initials = name
-        .split(/\s+/)
-        .filter(Boolean)
-        .slice(0, 2)
-        .map((part) => part[0]?.toUpperCase() ?? "")
-        .join("") || "ME";
-      const handle = `@${name.toLowerCase().replace(/[^a-z0-9]+/g, ".").replace(/^\.|\.$/g, "")}`;
-
-      setAccount({ handle, initials, name });
+        setAccount({ handle, initials, name });
+      });
     });
 
     return () => {

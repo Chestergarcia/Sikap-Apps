@@ -14,6 +14,7 @@ import {
   Send,
   Share2,
   Sparkles,
+  Trash2,
   Users,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -30,6 +31,7 @@ type FeedComment = {
 
 type FeedPost = {
   author: string;
+  authorId?: string;
   category: string;
   comments: FeedComment[];
   createdAt: string;
@@ -40,10 +42,28 @@ type FeedPost = {
   media: "design" | "video" | null;
   mediaUrl?: string | null;
   mediaType?: "image" | "video" | null;
-  reviewState: "pending" | "verified-sample";
+  reviewState: "pending" | "approved" | "verified-sample";
   text: string;
   title: string;
 };
+
+type FeedAccount = {
+  handle: string;
+  id: string | null;
+  initials: string;
+  name: string;
+};
+
+const demoAccount: FeedAccount = {
+  handle: "@alex.rivera",
+  id: null,
+  initials: "AR",
+  name: "Alex Rivera",
+};
+
+function getInitials(name: string) {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("") || "ME";
+}
 
 const categories = ["All progress", "Technology", "Programming", "Science", "Mathematics", "Education", "Business", "Personal Development", "Study Tips"];
 
@@ -157,13 +177,28 @@ export function HomeFeed() {
   const [followedPeople, setFollowedPeople] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
   const [composerFile, setComposerFile] = useState<File | null>(null);
+  const [account, setAccount] = useState<FeedAccount>(demoAccount);
   const fileInputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
     const client = supabase;
     let mounted = true;
     void (async () => {
-      const { data: postData, error } = await client.from("posts").select("id, author_id, title, body, category, created_at, attachment_url, attachment_type").eq("status", "approved").order("created_at", { ascending: false });
+      const { data: authData } = await client.auth.getUser();
+      const user = authData.user;
+      if (!mounted) return;
+      if (user) {
+        const { data: profile } = await client.from("profiles").select("display_name, username").eq("id", user.id).maybeSingle();
+        if (!mounted) return;
+        const name = profile?.display_name?.trim() || String(user.user_metadata?.display_name ?? "").trim() || user.email?.split("@")[0] || "Member";
+        const handle = profile?.username ? `@${profile.username}` : `@${name.toLowerCase().replace(/[^a-z0-9]+/g, ".").replace(/^\.|\.$/g, "")}`;
+        setAccount({ id: user.id, name, handle, initials: getInitials(name) });
+      }
+      let postQuery = client.from("posts").select("id, author_id, title, body, category, status, created_at, attachment_url, attachment_type").order("created_at", { ascending: false });
+      postQuery = user
+        ? postQuery.or(`status.eq.approved,author_id.eq.${user.id}`)
+        : postQuery.eq("status", "approved");
+      const { data: postData, error } = await postQuery;
       if (!mounted || error || !postData) return;
       const authorIds = [...new Set(postData.map((post) => post.author_id))];
       const { data: profiles } = await client.from("profiles").select("id, display_name, username").in("id", authorIds);
@@ -179,7 +214,7 @@ export function HomeFeed() {
       setPosts(postData.map((post) => {
         const author = profileMap.get(post.author_id);
         const postComments = (comments ?? []).filter((comment) => comment.post_id === post.id);
-        return { id: post.id, author: author?.display_name || "Member", handle: `@${author?.username || "member"}`, createdAt: new Date(post.created_at).toLocaleDateString(), category: post.category, title: post.title, text: post.body, likes: (likes ?? []).filter((like) => like.post_id === post.id).length, liked: false, comments: postComments.map((comment) => ({ id: comment.id, author: "Member", text: comment.body })), media: null, mediaUrl: signedMedia.get(post.id), mediaType: post.attachment_type, reviewState: "pending" };
+        return { id: post.id, authorId: post.author_id, author: author?.display_name || "Member", handle: `@${author?.username || "member"}`, createdAt: new Date(post.created_at).toLocaleDateString(), category: post.category, title: post.title, text: post.body, likes: (likes ?? []).filter((like) => like.post_id === post.id).length, liked: false, comments: postComments.map((comment) => ({ id: comment.id, author: "Member", text: comment.body })), media: null, mediaUrl: signedMedia.get(post.id), mediaType: post.attachment_type, reviewState: post.status === "approved" ? "approved" : "pending" };
       }));
     })();
     return () => { mounted = false; };
@@ -248,13 +283,24 @@ export function HomeFeed() {
               ...post,
               comments: [
                 ...post.comments,
-                { id: `${postId}-${Date.now()}`, author: "Alex Rivera", text },
+                { id: `${postId}-${Date.now()}`, author: account.name, text },
               ],
             }
           : post,
       ),
     );
     setCommentDrafts((current) => ({ ...current, [postId]: "" }));
+  }
+
+  async function deletePost(post: FeedPost) {
+    if (!account.id || post.authorId !== account.id) return;
+    if (!window.confirm("Delete this post? This cannot be undone.")) return;
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase.from("posts").delete().eq("id", post.id).eq("author_id", account.id);
+      if (error) { setNotice(error.message); return; }
+    }
+    setPosts((current) => current.filter((item) => item.id !== post.id));
+    setNotice("Post deleted.");
   }
 
   async function createPost(event: FormEvent<HTMLFormElement>) {
@@ -286,8 +332,9 @@ export function HomeFeed() {
 
     const post: FeedPost = {
       id: `local-${Date.now()}`,
-      author: "Alex Rivera",
-      handle: "@alex.rivera",
+      author: account.name,
+      authorId: account.id ?? undefined,
+      handle: account.handle,
       createdAt: "Just now",
       category: composerCategory,
       title: `${composerCategory} progress`,
@@ -360,7 +407,7 @@ export function HomeFeed() {
 
           <section className="composer" id="compose" aria-label="Create a post">
             <div className="composer__prompt">
-              <Avatar initials="AR" name="Alex Rivera" />
+              <Avatar initials={account.initials} name={account.name} />
               <div>
                 <strong>What did you work on today?</strong>
                 <span>Share a step, a lesson, or a small win.</span>
@@ -466,6 +513,17 @@ export function HomeFeed() {
                     <Badge variant={post.category === "Fitness" ? "success" : "info"}>
                       {post.category}
                     </Badge>
+                    {account.id && post.authorId === account.id ? (
+                      <button
+                        aria-label={`Delete ${post.title}`}
+                        className="post-action feed-post__delete"
+                        onClick={() => void deletePost(post)}
+                        title="Delete your post"
+                        type="button"
+                      >
+                        <Trash2 size={16} aria-hidden="true" />
+                      </button>
+                    ) : null}
                   </header>
 
                   <div className="feed-post__content">
@@ -503,6 +561,11 @@ export function HomeFeed() {
                           Simulated +₱{post.media === "video" ? 5 : 1}
                         </Badge>
                         <span className="feed-post__review-note">Example only</span>
+                      </>
+                    ) : post.reviewState === "approved" ? (
+                      <>
+                        <Badge variant="success" icon={<Check size={13} />}>Approved</Badge>
+                        <span className="feed-post__review-note">Visible to the community</span>
                       </>
                     ) : (
                       <>
