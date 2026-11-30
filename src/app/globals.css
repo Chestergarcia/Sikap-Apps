@@ -6204,6 +6204,8 @@ html[data-theme="dark"] .brand-lockup {
 }
 
 .feed-sidebar {
+  display: flex;
+  flex-direction: column;
   top: 28px;
   min-height: calc(100vh - 56px);
   gap: 12px;
@@ -6258,7 +6260,7 @@ html[data-theme="dark"] .brand-lockup {
 
 .feed-sidebar__profile {
   order: 5;
-  margin-top: auto;
+  margin-top: 0;
   padding: 10px 10px 0;
   border-top: 1px solid #e4e7ec;
   border-bottom: 0;
@@ -6270,7 +6272,7 @@ html[data-theme="dark"] .brand-lockup {
 
 .feed-nav { order: 3; gap: 2px; }
 .feed-sidebar__secondary { order: 4; gap: 2px; padding-top: 10px; border-color: #e4e7ec; }
-.feed-sidebar__footnote { order: 6; font-size: 9px; }
+.feed-sidebar__footnote { order: 6; margin-top: auto; font-size: 9px; }
 
 .feed-nav-item {
   min-height: 34px;
@@ -7138,9 +7140,11 @@ html[data-theme="dark"] .brand-lockup {
 }
 
 .feed-signout {
+  order: 7;
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
+  width: fit-content;
   border: 0;
   background: transparent;
   color: var(--text-muted, #64748b);
